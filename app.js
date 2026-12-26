@@ -6,9 +6,9 @@ const id=n=>{let s='';while(s.length<n)s+='abcdefghjkmnpqrstuvwxyz23456789'[rnd(
 let pid=box(SS,'try.pid');if(!pid){pid=id(10);box(SS,'try.pid',pid)}
 
 /* ---------- ryšys: vieša MQTT stotelė, kortos užšifruotos kiekvienam atskirai ---------- */
-const HUB=self.__hub||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
-const tryHub=(k,base,me)=>new Promise((ok,no)=>{const c=mqtt.connect(HUB[k],{clientId:'try_'+me+id(4),keepalive:15,reconnectPeriod:1500,connectTimeout:8000,will:{topic:base+me,payload:'',retain:true,qos:1}});
- const t=setTimeout(()=>{c.end(true);no()},9000);c.once('connect',()=>{clearTimeout(t);ok(c)});c.on('error',()=>{})});
+const HUB=self.__hub||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'];
+const tryHub=(k,base,me)=>new Promise((ok,no)=>{const c=mqtt.connect(HUB[k],{clientId:'try_'+me+id(4),keepalive:15,reconnectPeriod:1500,connectTimeout:5500,will:{topic:base+me,payload:'',retain:true,qos:1}});
+ const t=setTimeout(()=>{c.end(true);no()},6000);c.once('connect',()=>{clearTimeout(t);ok(c)});c.on('error',()=>{})});
 async function connect(code,k){const base='trynka-lt/'+code+'/',me=id(10);let c,n=k;
  if(k==null){for(n=0;n<HUB.length&&!c;n++)c=await tryHub(n,base,me).catch(()=>null);n--}else c=await tryHub(k,base,me);
  if(!c)throw 0;let my={},fn=null,q=0,hid=0;const map=new Map([[me,{sameTab:true,presence:{}}]]);
