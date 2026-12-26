@@ -23,7 +23,7 @@ label{display:grid;gap:4px;font-size:14px;color:var(--dim)}
 .chk{display:flex;align-items:center;gap:10px;color:var(--ink)}.chk input{width:24px;min-height:24px;accent-color:var(--acc)}
 .dim{color:var(--dim);font-size:14px}
 .c{--w:74px;flex:none;width:var(--w);height:calc(var(--w)*1.42);border-radius:calc(var(--w)*.11);background:var(--card);color:var(--blk);position:relative;box-shadow:0 3px 0 #0005;font-weight:700;display:block;overflow:hidden}
-.c.r{color:var(--red)}.c b{position:absolute;left:8%;top:4%;font-size:calc(var(--w)*.32);line-height:1;letter-spacing:-.05em}
+.c.r{color:var(--red)}.c.j{background:var(--acc)}.c b{position:absolute;left:8%;top:4%;font-size:calc(var(--w)*.32);line-height:1;letter-spacing:-.05em}
 .c i{position:absolute;right:6%;bottom:2%;font:normal calc(var(--w)*.74)/1 serif}
 .c.k{background:#fff;border:calc(var(--w)*.07) solid #fff}.c.k::after{content:"";position:absolute;inset:0;border-radius:4px;background:repeating-conic-gradient(#1d4fa3 0 25%,#3f78d6 0 50%) 0 0/12px 12px}
 .s .c{--w:30px;box-shadow:0 1px 0 #0005}.s .c i{font-size:19px}.s .c b{font-size:13px}
@@ -52,12 +52,14 @@ details ul{padding-left:20px;margin:10px 0}summary{cursor:pointer;font-weight:70
   </div>
   <label>Didžiausia bauda<select id="lim"><option value="0">Be ribos<option value="8">8 stafkės<option value="16" selected>16 stafkių<option value="32">32 stafkės</select></label>
   <label class="chk"><input type="checkbox" id="bon" checked>Už laimėtą trynką visi primoka</label>
+  <label class="chk"><input type="checkbox" id="jk">9♣ – džokeris, virsta bet kokia korta</label>
   <button class="go" id="mk">Sukurti stalą</button><p id="err" role="alert"></p>
  </div>
  <details class="box"><summary>Taisyklės</summary><ul>
   <li>Tikslas – likti paskutiniam ir pasiimti banką.</li>
   <li>A = 11, 10, J, Q, K = 10, 9 = 9. Sudedamos tos pačios rūšies kortos. Du tūzai = 22, vienas tūzas = 11, niekas nesutampa = malkos (0).</li>
   <li>Trynka (trys vienodos) muša viską: A, K, Q, J, 10, 9.</li>
+  <li>Jei kuriant stalą įjungta, 9♣ yra džokeris (geltona korta): pati virsta ta korta, su kuria turi daugiausia.</li>
   <li><b>Praeiti</b> – sumoki kalbėjimo sumą ir lieki žaisti.</li>
   <li><b>Tamsyti</b> – praeini nepažiūrėjęs savo kortų.</li>
   <li><b>Dvigubai</b> – pirmas partijos ėjimas gali padvigubinti sumą visiems.</li>
@@ -104,7 +106,10 @@ details ul{padding-left:20px;margin:10px 0}summary{cursor:pointer;font-weight:70
 /* ---------- taisyklės ---------- */
 const R=['9','10','J','Q','K','A'],VAL=[9,10,10,10,10,11],SU='♠♥♣♦';
 const rk=c=>c>>2,su=c=>c&3;
-const score=h=>{if(rk(h[0])==rk(h[1])&&rk(h[1])==rk(h[2]))return 100+rk(h[0]);
+/* 9♣ (korta 2) gali būti džokeris */
+let JK=false;
+const score=h=>JK&&h.includes(2)?Math.max(...[...Array(24).keys()].filter(c=>!h.includes(c)).map(c=>raw(h.map(x=>x==2?c:x)))):raw(h);
+const raw=h=>{if(rk(h[0])==rk(h[1])&&rk(h[1])==rk(h[2]))return 100+rk(h[0]);
  const by=[0,0,0,0],n=[0,0,0,0];let a=0;for(const c of h){by[su(c)]+=VAL[rk(c)];n[su(c)]++;if(rk(c)==5)a++}
  return Math.max(a*11,...by.map((x,i)=>n[i]>1?x:0))};
 const sname=s=>s>=100?'trynka '+R[s-100]:s?String(s):'malkos';
@@ -118,7 +123,7 @@ const seat=(pid,name,money,x)=>({pid,name,money,buy:0,in:false,active:false,hand
 function deal(S){const d=[...Array(24).keys()];for(let i=23;i>0;i--){const j=rnd(i+1);[d[i],d[j]]=[d[j],d[i]]}
  for(const p of S.seats){p.hand=null;p.peek=null;p.looked=p.acted=p.fined=p.flipped=false;p.last='';if(p.active)p.hand=d.splice(0,3)}
  S.price=S.set.stake;S.fresh=true;S.noOffer=false;S.phase='turn';S.turn=after(S,S.dealer,p=>p.active)}
-function round(S){const ok=S.seats.filter(p=>p.money>=S.set.stake);if(ok.length<2){say(S,'Reikia bent dviejų žaidėjų su pinigais.');return}
+function round(S){JK=!!S.set.joker;const ok=S.seats.filter(p=>p.money>=S.set.stake);if(ok.length<2){say(S,'Reikia bent dviejų žaidėjų su pinigais.');return}
  for(const p of S.seats){p.in=p.active=p.money>=S.set.stake;p.hand=null}
  S.dealer=after(S,S.dealer,p=>p.in);S.bank=0;S.win=-1;for(const p of ok)pay(S,p,S.set.stake);S.log=[];S.no++;say(S,`${S.no} partija. Visi įmeta po ${m(S,S.set.stake)}.`);deal(S)}
 function next(S){S.noOffer=false;const a=act_(S);
@@ -194,7 +199,7 @@ const priv=p=>({h:p.looked||S.phase=='end'?p.hand:null,p:p.peek});
 const pub=()=>({code:S.code,v:S.v,phase:S.phase,set:S.set,no:S.no,dealer:S.dealer,turn:S.turn,price:S.price,bank:S.bank,half:S.half,win:S.win,fresh:S.fresh,noOffer:S.noOffer,who:who(S),fp:S.phase=='fine'?finePrice(S):0,ref:S.ref,log:S.log,
  seats:S.seats.map(p=>({pid:p.pid,n:p.name,m:p.money,b:p.buy,i:+p.in,a:+p.active,l:+p.looked,f:+p.fined,t:p.last,o:p.bot?2:+(p.pid==pid||!!online[p.pid]),h:S.phase=='end'&&p.flipped?p.hand:0}))});
 let chain=Promise.resolve();
-function commit(){S.v=Date.now()>S.v?Date.now():S.v+1;box(LS,'try.host',S);V=pub();const mep=S.seats.find(p=>p.pid==pid);mine=mep?priv(mep):{};draw();
+function commit(){JK=!!S.set.joker;S.v=Date.now()>S.v?Date.now():S.v+1;box(LS,'try.host',S);V=pub();const mep=S.seats.find(p=>p.pid==pid);mine=mep?priv(mep):{};draw();
  clearTimeout(timer);const w=who(S);if(w>=0&&S.seats[w].bot)timer=setTimeout(()=>{act(S,w,bot(S))||act(S,w,skip(S));commit()},900+Math.random()*900);
  send()}
 function send(){if(!room||!S)return;const jobs=S.seats.filter(p=>p.key&&online[p.pid]).map(p=>[p.pid,p.key,priv(p)]),v=V;
@@ -226,7 +231,7 @@ function leave(){clearTimeout(timer);const wasHost=!!S;if(S)box(LS,'try.host',nu
 const myName=()=>$('nm').value.trim().slice(0,14)||'Žaidėjas';
 
 /* ---------- vaizdas ---------- */
-const card=c=>c==null?'<span class="c k"></span>':`<span class="c ${su(c)&1?'r':''}" aria-label="${R[rk(c)]} ${SU[su(c)]}"><b>${R[rk(c)]}</b><i>${SU[su(c)]}&#xFE0E;</i></span>`;
+const card=c=>c==null?'<span class="c k"></span>':`<span class="c ${su(c)&1?'r':''} ${JK&&c==2?'j':''}" aria-label="${R[rk(c)]} ${SU[su(c)]}"><b>${R[rk(c)]}</b><i>${SU[su(c)]}&#xFE0E;</i></span>`;
 const btn=(t,l,s,k='',d='')=>`<button data-a="${t}" class="${k}" ${d}>${l}${s?`<small>${s}</small>`:''}</button>`;
 function show(){const g=!!(S||code);$('home').hidden=g;$('game').hidden=!g;if(g)draw()}
 let quit=false;
@@ -236,12 +241,12 @@ $('game').addEventListener('pointerdown',()=>{down=true});
 for(const e of['pointerup','pointercancel'])addEventListener(e,()=>setTimeout(()=>{down=false;if(dirty){dirty=false;draw()}},60));
 function draw(){const G=$('game');if(G.hidden)return;if(down){dirty=true;return}
  if(!V){G.innerHTML=`<div class="box"><h2>Jungiamasi prie stalo…</h2><p class="dim">Jei ilgai niekas nevyksta, stalo šeimininkas turbūt išėjo.</p>${foot()}</div>`;return}
- const s=V.set,M=x=>esc(x+' '+s.cur),me=V.seats.findIndex(p=>p.pid==pid),P=V.seats[me],host=!!S;
+ JK=!!V.set.joker;const s=V.set,M=x=>esc(x+' '+s.cur),me=V.seats.findIndex(p=>p.pid==pid),P=V.seats[me],host=!!S;
  const lost=!host&&hostPeer===null?'<div class="box"><b>Stalo šeimininkas atsijungė.</b><span class="dim">Žaidimas tęsis, kai jis vėl atidarys puslapį.</span></div>':'';
  if(!P){G.innerHTML=lost+`<div class="box"><h2>${V.seats.length>=s.max?'Stalas pilnas':'Sėdama prie stalo…'}</h2>${foot()}</div>`;return}
  if(V.phase=='lobby'){
   const free=s.max-V.seats.length;
-  G.innerHTML=lost+`<div class="box"><h2>Prie stalo ${V.seats.length} iš ${s.max}</h2><p class="dim">Kiekvienas gauna ${M(s.money)}, stafkė ${M(s.stake)}.</p>${V.seats.map(p=>`<div class="tb"><b>${esc(p.n)}${p.pid==pid?' (tu)':''}</b>${host&&p.pid!=pid?`<button data-k="${esc(p.pid)}">Pašalinti</button>`:p.o?'':'<span class="dim">atsijungė</span>'}</div>`).join('')}
+  G.innerHTML=lost+`<div class="box"><h2>Prie stalo ${V.seats.length} iš ${s.max}</h2><p class="dim">Kiekvienas gauna ${M(s.money)}, stafkė ${M(s.stake)}.${s.joker?' 9♣ – džokeris.':''}</p>${V.seats.map(p=>`<div class="tb"><b>${esc(p.n)}${p.pid==pid?' (tu)':''}</b>${host&&p.pid!=pid?`<button data-k="${esc(p.pid)}">Pašalinti</button>`:p.o?'':'<span class="dim">atsijungė</span>'}</div>`).join('')}
   ${host?`${free?btn('_bot','Pridėti kompiuterį',`laisvų vietų: ${free}`):''}${btn('_start','Pradėti žaidimą','','',V.seats.length<2?'disabled':'')}${room?btn('_share','Pakviesti draugus','siųsti nuorodą','go')+`<label>Nuoroda draugams<input readonly id="lnk" value="${esc(link())}"></label><p class="dim" id="cp">Draugai atidaro nuorodą, įrašo vardą ir spaudžia „Prisėsti“. Tavo puslapis turi likti atidarytas – jis dalija kortas.</p>`:''}<p class="dim">${room?'':esc(netErr||'Kuriama nuoroda draugams…')}</p>`:'<p>Laukiam, kol šeimininkas pradės.</p>'}</div>${foot()}`;return}
  const w=V.who,my=w==me,W=V.seats[w],end=V.phase=='end',others=[];for(let k=1;k<V.seats.length;k++)others.push((me+k)%V.seats.length);
  const can=pick&&my&&V.phase=='turn';if(!can)pick=false;
@@ -269,11 +274,11 @@ function draw(){const G=$('game');if(G.hidden)return;if(down){dirty=true;return}
 
 /* ---------- valdymas ---------- */
 const F=['nm','mx','cur','mon','stk','lim'],sv=box(LS,'try.set')||{};
-for(const f of F)if(sv[f]!=null)$(f).value=sv[f];if(sv.bon!=null)$('bon').checked=sv.bon;
-$('home').addEventListener('input',()=>box(LS,'try.set',{...Object.fromEntries(F.map(f=>[f,$(f).value])),bon:$('bon').checked}));
+for(const f of F)if(sv[f]!=null)$(f).value=sv[f];if(sv.bon!=null)$('bon').checked=sv.bon;$('jk').checked=!!sv.jk;
+$('home').addEventListener('input',()=>box(LS,'try.set',{...Object.fromEntries(F.map(f=>[f,$(f).value])),bon:$('bon').checked,jk:$('jk').checked}));
 $('mk').onclick=()=>{const money=Math.floor(+$('mon').value),stake=Math.floor(+$('stk').value);
  if(!(stake>=1&&money>=stake*5&&money<=1e8)){$('err').textContent='Pinigų turi užtekti bent 5 stafkėms.';return}$('err').textContent='';
- S={code:id(12),host:pid,v:0,phase:'lobby',no:0,set:{max:+$('mx').value,money,stake,cur:$('cur').value.trim().slice(0,6)||'Lt',lim:+$('lim').value,bonus:$('bon').checked},seats:[],dealer:0,turn:0,price:stake,bank:0,win:-1,ask:[],log:[],kick:[]};
+ S={code:id(12),host:pid,v:0,phase:'lobby',no:0,set:{max:+$('mx').value,money,stake,cur:$('cur').value.trim().slice(0,6)||'Lt',lim:+$('lim').value,bonus:$('bon').checked,joker:$('jk').checked},seats:[],dealer:0,turn:0,price:stake,bank:0,win:-1,ask:[],log:[],kick:[]};
  S.seats.push(seat(pid,myName(),money));seen={};online={};commit();show();hostNet()};
 $('tables').onclick=e=>{const b=e.target.closest('[data-join]');if(b)join(b.dataset.join)};
 $('game').onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const d=b.dataset;
