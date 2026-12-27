@@ -8,36 +8,36 @@ let pid=box(SS,'try.pid');if(!pid){pid=id(10);box(SS,'try.pid',pid)}
 /* ---------- ryšys: vieša MQTT stotelė, kortos užšifruotos kiekvienam atskirai ---------- */
 const HUB=self.__hub||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'];
 /* Kiekvieno būsena guli stotelėje (retained) savo temoje pagal pid, todėl trumpas dingimas nieko neištrina.
-   Kas prisijungęs, sprendžiama iš pulso: 25 s tylos = atsijungė. */
-const LIVE=25000;
+   Kas prisijungęs, sprendžiama iš pulso: 14 s tylos arba žinutė „away“ = išėjo. */
+const LIVE=14000,RECENT=60000;
 async function connect(code,k){const base='kortos-lt/'+code+'/',me=pid,sid=id(6),st=Date.now();let c=null,my={},fn=null,q=0,dead=false,last=0,again=0,busy=false,n=k;const map=new Map();
  const fire=()=>{if(!q)q=setTimeout(()=>{q=0;fn?.(peers())},20)};
- const peers=()=>[...map.values()].map(p=>({peer:p.peer,presence:p.presence,live:Date.now()-p.t<LIVE}));
+ const peers=()=>[...map.values()].map(p=>({peer:p.peer,presence:p.presence,live:Date.now()-p.t<LIVE,recent:Date.now()-p.r<RECENT}));
  const put=()=>{if(c?.connected)c.publish(base+'s/'+me,Object.keys(my).length?JSON.stringify({sid,st,d:my}):'',{retain:true,qos:1})};
- const beat=()=>{if(c?.connected)c.publish(base+'h/'+me,sid)};
+ const beat=x=>{if(c?.connected)c.publish(base+'h/'+me,x||sid)};
  const dial=h=>new Promise((ok,no)=>{const x=mqtt.connect(HUB[h],{clientId:'k_'+me+id(6),keepalive:20,reconnectPeriod:0,connectTimeout:6000,clean:true});let won=false;
   const t=setTimeout(()=>{if(!won){x.end(true);no()}},7000);
   x.on('error',()=>{});x.on('message',(tp,b,pk)=>{if(x===c||!won)got(tp,b,pk)});
   x.on('connect',()=>x.subscribe([base+'s/+',base+'h/+'],{qos:1},e=>{if(e||won)return;won=true;clearTimeout(t);ok(x)}));
   x.on('close',()=>{if(!won){clearTimeout(t);no()}else if(x===c&&!dead)redial(1000)})});
  const use=x=>{const old=c;c=x;if(old&&old!==x)old.end(true);last=Date.now();
-  for(const p of map.values())if(p.t)p.t=last; /* grįžus po pertraukos visiems duodam laiko atsiliepti */
-  put();beat();fire()};
+  for(const p of map.values())if(p.t)p.t=p.r=last; /* grįžus po pertraukos visiems duodam laiko atsiliepti */
+  put();if(!document.hidden)beat();fire()};
  const redial=ms=>{if(dead||busy||again)return;again=setTimeout(async()=>{again=0;busy=true;let x=null;try{x=await dial(n)}catch{}busy=false;if(dead){x?.end(true);return}if(x)use(x);else redial(2000)},ms)};
  function got(tp,b,pk){const[kind,p]=tp.slice(base.length).split('/'),now=Date.now();
   if(p==me){last=now;if(kind=='s'&&b.length)try{const x=JSON.parse(b.toString());if(x.sid!=sid&&x.st>st)yieldTab()}catch{}return}
-  if(kind=='h'){const q=map.get(p);if(q){const was=now-q.t<LIVE;q.t=now;if(!was)fire()}else early.set(p,now);return}
-  if(!b.length)map.delete(p);else{if(b.length>14000||map.size>40&&!map.has(p))return;try{const x=JSON.parse(b.toString()).d;if(!x||typeof x!='object')return;map.set(p,{peer:p,presence:x,t:pk.retain?Math.max(map.get(p)?.t||0,early.get(p)||0):now})}catch{return}}fire()}
+  if(kind=='h'){const q=map.get(p);const w=b.toString();if(w=='away'||w=='quit'){if(q){q.t=0;q.r=w=='quit'?0:now;fire()}else early.delete(p);return}if(q){q.r=now;const was=now-q.t<LIVE;q.t=now;if(!was)fire()}else early.set(p,now);return}
+  if(!b.length)map.delete(p);else{if(b.length>60000||map.size>40&&!map.has(p))return;try{const x=JSON.parse(b.toString()).d;if(!x||typeof x!='object')return;const o=map.get(p),e=early.get(p)||0;map.set(p,{peer:p,presence:x,t:pk.retain?Math.max(o?.t||0,e):now,r:pk.retain?Math.max(o?.r||0,e):now})}catch{return}}fire()}
  const early=new Map();
  const yieldTab=()=>{if(dead)return;stop();taken()};
  const stop=()=>{dead=true;fn=null;clearInterval(tick);clearTimeout(again);document.removeEventListener('visibilitychange',vis);c?.end(true)};
  const check=()=>{if(!dead&&Date.now()-last>14000)redial(0)};
- const vis=()=>{if(document.hidden)return;if(Date.now()-last>6000)redial(0);else beat()};
- let sig='';const tick=setInterval(()=>{beat();if(!document.hidden)check();const s=peers().filter(p=>p.live).map(p=>p.peer).join();if(s!=sig){sig=s;fire()}},4000);
+ const vis=()=>{if(document.hidden){beat('away');return}if(Date.now()-last>6000)redial(0);else beat()};
+ let sig='';const tick=setInterval(()=>{if(!document.hidden){beat();check()}const s=peers().filter(p=>p.live).map(p=>p.peer).join();if(s!=sig){sig=s;fire()}},4000);
  document.addEventListener('visibilitychange',vis);
  try{if(k==null){for(n=0;n<HUB.length&&!c;n++){const x=await dial(n).catch(()=>null);if(x){c=x;break}}}else c=await dial(k);if(!c)throw 0}catch{stop();throw 0}
  use(c);
- return{hub:n,peers,on(f){fn=f;fire()},send(o){for(const k in o)o[k]===null?delete my[k]:my[k]=o[k];put()},end(){my={};put();const x=c;c=null;stop();x?.end(false)}}}
+ return{hub:n,peers,on(f){fn=f;fire()},send(o){for(const k in o)o[k]===null?delete my[k]:my[k]=o[k];put()},ok:()=>!!c?.connected&&Date.now()-last<7000,end(keep){if(keep)beat('quit');else if(!my.tbl?.closed){my={};put()}const x=c;c=null;stop();x?.end(false)}}}
 function taken(){clearTimeout(timer);S=V=code=null;room=null;$('home').hidden=true;$('game').hidden=false;$('game').innerHTML='<div class="box"><h2>Stalas atidarytas kitame lange</h2><p class="dim">Žaisk ten arba perimk žaidimą čia.</p><button class="go" onclick="location.reload()">Žaisti čia</button></div>'}
 
 let S=null,V=null,code=null,room=null,mine={},keys=null,mePres=null,hostPeer=null,online={},timer=0,netErr='',gv='';
@@ -52,7 +52,7 @@ const unseal=async(k,s)=>{const[a,b]=s.split('.');return JSON.parse(new TextDeco
 /* ---------- šeimininkas ---------- */
 const lobby=()=>S.phase=='lobby',on=p=>p.bot||p.pid==pid||!!online[p.pid];
 const priv=p=>lobby()?{}:G[S.game].priv(S,p);
-const pub=()=>{const g=G[S.game],L=lobby();return{code:S.code,game:S.game,v:S.v,tk:S.tk,phase:S.phase,set:S.set,no:S.no,dealer:S.dealer,bank:S.bank,wins:S.wins||[],log:S.log,wait:L||S.phase=='end'?[]:g.wait(S),...(L?{}:g.pub(S)),
+const pub=()=>{const g=G[S.game],L=lobby();return{code:S.code,ep:S.ep||0,owner:S.owner,game:S.game,v:S.v,tk:S.tk,phase:S.phase,set:S.set,no:S.no,dealer:S.dealer,bank:S.bank,wins:S.wins||[],log:S.log,wait:L||S.phase=='end'?[]:g.wait(S),...(L?{}:g.pub(S)),
  seats:S.seats.map(p=>({pid:p.pid,n:p.name,m:p.money,b:p.buy,i:+p.in,a:+p.active,t:p.last,o:p.bot?2:+on(p),...(L?{}:g.seat(S,p))}))}};
 let chain=Promise.resolve();
 function commit(){S.v=Date.now()>S.v?Date.now():S.v+1;box(LS,'try.host',S);V=pub();const me=S.seats.find(p=>p.pid==pid);mine=me?priv(me):{};draw();plan();send()}
@@ -61,33 +61,55 @@ function plan(){clearTimeout(timer);if(lobby()||S.phase=='end')return;const g=G[
  if(g.auto?.(S)){timer=setTimeout(()=>{if(S!==me)return;g.step(S);S.tk++;commit()},S.game=='durnius'?1300:1100);return}
  const w=g.wait(S),b=w.filter(i=>S.seats[i].bot),off=w.filter(i=>!on(S.seats[i]));
  if(b.length)timer=setTimeout(()=>{if(S!==me)return;const i=b[rnd(b.length)];doAct(S,i,g.bot(S,i))||doAct(S,i,g.skip(S,i));commit()},800+rnd(800));
- else if(off.length)timer=setTimeout(()=>{if(S!==me)return;for(const i of off)if(!on(S.seats[i])&&g.wait(S).includes(i)&&S.phase!='end')doAct(S,i,g.skip(S,i));commit()},30000)}
-function send(){if(!room||!S)return;const jobs=S.seats.filter(p=>p.key&&online[p.pid]).map(p=>[p.pid,p.key,priv(p)]),v=V;
- chain=chain.then(async()=>{if(!S||v.v!=S.v)return;const x={};for(const[a,k,o]of jobs)try{x[a]=await seal(k,o)}catch{}
-  room.send({tbl:{...v,key:keys.pub,x},me:null})}).catch(()=>{})}
-function hostPeers(ps){let ch=false;const now={};
+ else if(off.length)timer=setTimeout(()=>{if(S!==me)return;const gone=off.some(i=>!S.seats[i].on);for(const i of off)if(!on(S.seats[i])&&(!gone||!S.seats[i].on)&&g.wait(S).includes(i)&&S.phase!='end')doAct(S,i,g.skip(S,i));commit()},off.some(i=>!S.seats[i].on)?1500:20000)}
+function send(){if(!room||!S)return;const jobs=S.seats.filter(p=>p.key&&online[p.pid]).map(p=>[p.pid,p.key,priv(p)]),v=V,snap=JSON.stringify(S);
+ chain=chain.then(async()=>{if(!S||v.v!=S.v)return;const x={};let bk=0,K='';
+  /* visa partijos kopija užšifruota ir laikoma pas kitus, kad išėjus šeimininkui kas nors galėtų tęsti */
+  if(jobs.length)try{const raw=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12)),k=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt']);const u=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(snap)));let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));bk=b64(iv)+'.'+btoa(s);K=b64(raw)}catch{}
+  for(const[a,k,o]of jobs)try{x[a]=await seal(k,{...o,K})}catch{}
+  if(S&&v.ep==(S.ep||0))room.send({tbl:{...v,key:keys.pub,x,bk},me:null})}).catch(()=>{})}
+/* galioja didžiausios epochos stalas */
+const best=(ps,c)=>{let b=null;for(const q of ps){const x=q.presence?.tbl;if(x&&(c==null||x.code===c)&&(!b||(x.ep||0)>(b.presence.tbl.ep||0)||(x.ep||0)==(b.presence.tbl.ep||0)&&q.peer<b.peer))b=q}return b};
+function demote(){clearTimeout(timer);const c=S.code,n=S.seats.find(p=>p.pid==pid)?.name;S=null;box(LS,'try.host',null);if(edit)editMode(false);if(n)$('nm').value=n;V=null;mine={};ui={};online={};join(c)}
+function hostPeers(ps){{const b=best(ps,S.code);if(b&&((b.presence.tbl.ep||0)>(S.ep||0)||(b.presence.tbl.ep||0)==(S.ep||0)&&b.peer<pid)){if(b.presence.tbl.closed)leave();else demote();return}}
+ let ch=false;const now={},rec={};
  for(const q of ps){const g=q.presence?.me;if(!g||g.code!==S.code||typeof g.pid!='string'||typeof g.name!='string')continue;
   const nm=g.name.trim().slice(0,14)||'Žaidėjas';let p=S.seats.find(p=>p.pid==g.pid);
   if(!p){p=S.seats.find(p=>!p.bot&&p.pid!=pid&&!online[p.pid]&&p.name==nm);if(p){p.pid=g.pid;ch=true}}
   if(!p){if(!q.live||S.seats.length>=S.set.max||S.kick?.includes(g.pid))continue;let n=nm,k=2;while(S.seats.some(p=>p.name==n))n=nm.slice(0,12)+' '+k++;p=newSeat(g.pid,n,S.set.money);S.seats.push(p);say(S,`${n}: prisėda prie stalo.`);ch=true}
-  if(q.live)now[p.pid]=1;if(typeof g.key=='string'&&p.key!=g.key){p.key=g.key;ch=true}
+  if(q.live)now[p.pid]=1;if(q.recent)rec[p.pid]=1;if(typeof g.key=='string'&&p.key!=g.key){p.key=g.key;ch=true}
   const a=g.act;if(a&&a.n>(p.seen||0)){p.seen=a.n;if(doAct(S,S.seats.indexOf(p),a,a.k??-1))ch=true}}
- for(const p of S.seats)if(!p.bot&&p.pid!=pid)p.on=!!now[p.pid];
- if(Object.keys(now).sort().join()!=Object.keys(online).sort().join())ch=true;online=now;if(ch)commit()}
+ for(const p of S.seats)if(!p.bot&&p.pid!=pid)p.on=!!rec[p.pid];
+ {const k=Object.keys(now).sort().join()+'|'+Object.keys(rec).sort().join();if(k!=hostPeers.k){hostPeers.k=k;ch=true}}online=now;if(ch)commit()}
 
 /* ---------- svečias ---------- */
-async function guestPeers(ps){const h=ps.find(q=>q.presence?.tbl?.code===code);if(!h){if(hostPeer!==null||!V){hostPeer=null;draw()}return}
- const t=h.presence.tbl,hp=h.live?h.peer:null;if(hp!==hostPeer){hostPeer=hp;if(V)draw()}const sig=h.peer+t.v+(t.x?.[pid]||'');if(sig==gv)return;gv=sig;
+let taking=0;
+/* kai šeimininkas išeina, žaidimą perima pirmas prisijungęs iš eilės; stalo savininkas grįžęs jį susigrąžina */
+function plan2(){clearTimeout(taking);taking=0;if(S||!code||!V||!mine.K||!room||document.hidden)return;const ps=room.peers(),h=best(ps,code);if(!h||h.presence.tbl.closed)return;
+ const mineTbl=V.owner==pid,live=V.seats.filter(p=>p.o!=2&&(p.pid==pid||ps.some(q=>q.peer==p.pid&&q.live)));
+ if(h.live&&!mineTbl)return;const rank=live.findIndex(p=>p.pid==pid);if(rank<0)return;
+ taking=setTimeout(()=>take(!h.live),h.live?2500:mineTbl?800:1200+rank*4000)}
+async function take(gone){if(S||!code||!V||document.hidden)return;if(!room?.ok()){taking=setTimeout(plan2,1500);return}const h=best(room.peers(),code);if(!h||h.presence.tbl.closed||gone&&h.live)return;const x=h.presence.tbl;
+ try{const K=(await unseal(x.key,x.x[pid])).K,[a,b]=x.bk.split('.'),k=await crypto.subtle.importKey('raw',un(K),'AES-GCM',false,['decrypt']),s=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(a)},k,un(b))));
+  if(S||s.code!==code||(best(room.peers(),code)?.presence.tbl.ep||0)!=(x.ep||0))return;
+  S=s;S.ep=(x.ep||0)+1;S.host=pid;S.hub=room.hub;online={};for(const q of room.peers())if(q.live&&q.presence.me?.code===code)online[q.peer]=1;for(const p of S.seats)if(p.pid==pid)p.on=true;
+  code=null;box(SS,'try.join',null);commit();onP(room.peers())}catch{}}
+async function guestPeers(ps){const h=best(ps,code);if(h?.presence.tbl.closed){room.send({me:null,tbl:null});V=null;code=null;box(SS,'try.join',null);box(LS,'try.at',null);show();tables(ps);return}
+ if(!h){if(hostPeer!==null||!V){hostPeer=null;draw()}return}
+ const t=h.presence.tbl,hp=h.live?h.peer:null;if(hp!==hostPeer){hostPeer=hp;if(V)draw()}plan2();const sig=h.peer+t.v+(t.x?.[pid]||'');if(sig==gv)return;gv=sig;
  if(!G[t.game]){V=null;netErr='Tegul stalo šeimininkas atnaujina puslapį – jis dar žaidžia su sena versija.';draw();return}
  let m={};if(t.x?.[pid])try{m=await unseal(t.key,t.x[pid])}catch{}
- if(code!==t.code||V&&V.code==t.code&&V.v>t.v)return;V=t;mine=m;draw()}
-function tables(ps){const L=ps.map(q=>q.presence?.tbl&&{...q.presence.tbl,live:q.live}).filter(t=>t&&Array.isArray(t.seats)&&t.set);
+ if(code!==t.code||V&&V.code==t.code&&((V.ep||0)>(t.ep||0)||(V.ep||0)==(t.ep||0)&&V.v>t.v))return;V=t;mine=m;draw();plan2()}
+function tables(ps){const B=best(ps),L=(B&&!B.presence.tbl.closed?[{...B.presence.tbl,live:B.live}]:[]).filter(t=>t&&Array.isArray(t.seats)&&t.set);
  $('tables').innerHTML=!room?`<p class="dim">${esc(netErr||'Jungiamasi…')}</p>`:L.length?L.map(t=>`<div class="row"><div><b>${esc(G[t.game]?.name||'Trynka')}</b><br><span class="dim">${esc(t.seats[0]?.n)} stalas, ${t.seats.length} iš ${esc(t.set.max)}${t.live?'':'<br>Šeimininkas trumpam išėjo, tuoj grįš'}</span></div><button class="go" data-join="${esc(t.code)}">Prisėsti</button></div>`).join(''):'<p class="dim">Stalas dabar uždarytas. Palauk, kol draugas vėl atidarys puslapį.</p>'}
 const onP=ps=>{S?hostPeers(ps):code?guestPeers(ps):tables(ps)};
 function tell(a){ui={};beep(0);if(S){if(doAct(S,S.seats.findIndex(p=>p.pid==pid),a,S.tk))commit();else draw();return}
  mePres={...mePres,act:{...a,n:Date.now(),k:V.tk}};room?.send({me:mePres})}
 async function join(c){await ready;code=c;V=null;gv='';hostPeer=null;netErr='';mePres={pid,name:myName(),key:keys.pub,code:c};box(SS,'try.join',c);box(LS,'try.at',{code:c,pid});show();room.send({me:mePres,tbl:null});onP(room.peers())}
-function leave(){clearTimeout(timer);const h=!!S;if(h)box(LS,'try.host',null);S=V=code=null;mine={};ui={};online={};box(SS,'try.join',null);if(!h)box(LS,'try.at',null);if(h){room?.end();room=null;netErr=''}else room?.send({me:null,tbl:null});show();tables(room?room.peers():[])}
+function leave(all){clearTimeout(timer);clearTimeout(taking);const h=!!S,others=h&&S.seats.some(p=>online[p.pid]);
+ if(h&&others&&!all){S.owner=null;commit();const rr=room,ch=chain;room=null;ch.then(()=>setTimeout(()=>rr.end(true),250))}
+ else if(h)room?.send({tbl:{code:S.code,ep:(S.ep||0)+1,closed:1},me:null});
+ history.replaceState(null,'',location.pathname+location.search);$('inv').hidden=true;$('cfg').hidden=false;if(h)box(LS,'try.host',null);S=V=code=null;mine={};ui={};online={};box(SS,'try.join',null);if(!h)box(LS,'try.at',null);if(h){room?.end();room=null;netErr=''}else{const rr=room;room=null;rr?.end()}show();tables(room?room.peers():[])}
 const link=()=>location.href.split('#')[0]+'#'+S.code+'.'+S.hub;
 const myName=()=>$('nm').value.trim().slice(0,14)||'Žaidėjas';
 
@@ -97,7 +119,7 @@ addEventListener('pointerdown',()=>{try{ac??=new(self.AudioContext||self.webkitA
 function beep(my){if(!snd||!ac||ac.state!='running')return;const t=ac.currentTime;for(const[f,d]of my?[[660,0],[880,.13]]:[[320,0]]){const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(my?.12:.05,t+d);g.gain.exponentialRampToValueAtTime(.001,t+d+(my?.22:.07));o.connect(g).connect(ac.destination);o.start(t+d);o.stop(t+d+.25)}}
 /* kad telefonas neužmigtų žaidžiant */
 async function awake(){if(lock||!(S||code)||document.hidden)return;try{lock=await navigator.wakeLock?.request('screen')||null;lock?.addEventListener('release',()=>{lock=null})}catch{lock=null}}
-document.addEventListener('visibilitychange',awake);
+document.addEventListener('visibilitychange',()=>{awake();if(!document.hidden)plan2()});
 
 /* ---------- vaizdas ---------- */
 const use=(s,k='')=>`<svg class="${k}"><use href="#${s}"/></svg>`;
@@ -184,23 +206,23 @@ function put(html){const g=$('game'),y=scrollY;g.innerHTML=html;const now=new Se
 function draw(){if($('game').hidden)return;if(down){dirty=true;return}
  if(!V){put(`<div class="box"><h2>Jungiamasi prie stalo…</h2><p class="dim">${esc(netErr||'Jei ilgai niekas nevyksta, stalo šeimininkas turbūt išėjo.')}</p>${btn('_leave','Išeiti')}</div>`);return}
  theme(V.game);const s=V.set,me=V.seats.findIndex(p=>p.pid==pid),P=V.seats[me],host=!!S,g=G[V.game];
- const lost=!host&&hostPeer===null?'<div class="box"><b>Laukiam stalo šeimininko</b><span class="dim">Jis trumpam išėjo iš puslapio. Kai grįš, žaidimas tęsis nuo tos pačios vietos.</span></div>':'';
+ const lost=!host&&hostPeer===null?'<div class="box"><b>Žaidimas tuoj tęsis</b><span class="dim">Šeimininkas išėjo, kortas perima kitas žaidėjas.</span></div>':'';
  const bar=`<div class="bar"><div class="ttl">${g.name}${V.no&&V.phase!='lobby'?` <span>${V.no} partija</span>`:''}</div>${host&&V.phase!='lobby'?btn('_share','Pakviesti'):''}${btn('_menu','Meniu')}</div>`;
  if(!P){put(bar+lost+`<div class="box"><h2>${V.seats.length>=s.max?'Stalas pilnas':'Sėdama prie stalo…'}</h2>${btn('_leave','Išeiti')}</div>`);return}
  if(V.phase=='lobby'){const free=s.max-V.seats.length,few=V.seats.length<g.min,big=V.seats.length>g.max;
   const extra=V.game=='trynka'?(s.joker?', 9♣ džokeris':''):V.game=='durnius'?(s.move?', pervedamas':', primetamas'):'';
   put(bar+lost+`<div class="lob"><div class="box"><div class="row"><h2>Prie stalo ${V.seats.length} iš ${s.max}</h2></div><p class="dim">${V.game=='poker'?'Didysis statymas':V.game=='trynka'?'Stafkė':V.game=='durnius'?'Durnius moka po':'Statymas nuo'} ${M(s.stake)}, naujokas gauna ${M(s.money)}${extra}.</p>
-  ${V.seats.map((p,i)=>`<div class="pl">${av(p,i)}<b>${esc(p.n)}${i==me?' (tu)':''}<br><span class="dim">${M(p.m)}${p.o?'':', atsijungė'}</span></b>${host&&i!=me?`<button data-kick="${esc(p.pid)}">Pašalinti</button>`:''}</div>`).join('')}
+  ${V.seats.map((p,i)=>`<div class="pl">${av(p,i)}<b>${esc(p.n)}${i==me?' (tu)':''}<br><span class="dim">${M(p.m)}${p.o?'':', išėjo'}</span></b>${host&&i!=me?`<button data-kick="${esc(p.pid)}">Pašalinti</button>`:''}</div>`).join('')}
   ${host&&free>0?btn('_bot','Pridėti kompiuterį',`laisvų vietų: ${free}`):''}</div>
-  ${host?`<div class="box">${room?btn('_share','Pakviesti draugus','siųsti nuorodą',V.seats.length<2?'go':'')+`<label>Nuoroda draugams<input readonly id="lnk" value="${esc(link())}"></label><p class="dim" id="cp">Draugai atidaro nuorodą, įrašo vardą ir spaudžia „Prisėsti“. Gali ramiai nueiti nusiųsti nuorodos – stalas palauks. Žaidžiant laikyk puslapį atidarytą, nes jis dalija kortas.</p>`:`<p class="dim">${esc(netErr||'Kuriama nuoroda draugams…')}</p>`}</div>
+  ${host?`<div class="box">${room?btn('_share','Pakviesti draugus','siųsti nuorodą',V.seats.length<2?'go':'')+`<label>Nuoroda draugams<input readonly id="lnk" value="${esc(link())}"></label><p class="dim" id="cp">Draugai atidaro nuorodą, įrašo vardą ir spaudžia „Prisėsti“. Gali ramiai nueiti nusiųsti nuorodos – stalas palauks. Jei žaisdamas trumpam išeisi, kiti žais toliau.</p>`:`<p class="dim">${esc(netErr||'Kuriama nuoroda draugams…')}</p>`}</div>
   ${btn('_start','Pradėti žaidimą',few?'reikia bent dviejų':big?`daugiausia ${g.max} žaidėjai`:'',V.seats.length>1?'go':'',few||big?'disabled':'')}${btn('_edit','Keisti žaidimą ar nustatymus')}`:'<p class="say">Laukiam, kol šeimininkas pradės</p>'}</div>`);return}
  const end=V.phase=='end',my=V.wait.includes(me),r=UI[V.game](P,me,my),others=[];for(let k=1;k<V.seats.length;k++)others.push((me+k)%V.seats.length);
  if(end){const A=(P.m<s.stake?btn('buy','Papildyti',M(s.money)):'')+btn('next','Kita partija','','go'+(host||P.m<s.stake?'':' w'))+(host?btn('_edit','Keisti žaidimą','',P.m<s.stake?'w':''):'');r.act=A;r.say??=winText(me)}
  else if(!P.i&&!my){r.say=P.t=='praleidžia'?'Praleidi šią partiją':'Žaisi nuo kitos partijos';r.act=P.m<s.stake?btn('buy','Papildyti',M(s.money),'go w'):''}
  else if(!my&&!r.say){const w=V.wait;r.say=w.length?`${w.slice(0,2).map(nm).join(', ')}${w.length>2?' ir kiti':''}: ${r.wait}`:''}
  else if(my)r.say??='Tavo ėjimas';
- const bad=host&&!end&&V.wait.find(i=>i!=me&&V.seats[i].o!=2);if(host&&!my&&bad!=null&&bad!==false&&!r.act)r.act=btn('_skip','Praleisti šį žaidėją',V.seats[bad].o?'jei ilgai negrįžta':'atsijungė','w sub');
- const seats=others.map(i=>{const p=V.seats[i],q=r.seat(p,i);return`<${q.pick?`button data-to="${i}"`:'div'} class="st ${V.wait.includes(i)?'on':''} ${end&&V.wins.includes(i)?'win':!p.i||!p.a&&!end?'out':''} ${q.pick?'pick':''} ${q.wide?'wide':''}">${av(p,i,q.b)}<b>${esc(p.n)}</b><span class="m">${M(p.m)}</span>${q.c?`<span class="sm ${q.bk?'bk':''}">${q.c}</span>`:''}<span class="l">${esc(!p.o?'atsijungė':!p.i&&!p.t?'laukia':q.l)}</span>${q.m?`<span class="l">${q.m}</span>`:''}</${q.pick?'button':'div'}>`}).join('');
+ const bad=host&&!end&&V.wait.find(i=>i!=me&&V.seats[i].o!=2);if(host&&!my&&bad!=null&&bad!==false&&!r.act)r.act=btn('_skip','Praleisti šį žaidėją',V.seats[bad].o?'jei ilgai galvoja':'išėjo iš puslapio','w sub');
+ const seats=others.map(i=>{const p=V.seats[i],q=r.seat(p,i);return`<${q.pick?`button data-to="${i}"`:'div'} class="st ${V.wait.includes(i)?'on':''} ${end&&V.wins.includes(i)?'win':!p.i||!p.a&&!end?'out':''} ${q.pick?'pick':''} ${q.wide?'wide':''}">${av(p,i,q.b)}<b>${esc(p.n)}</b><span class="m">${M(p.m)}</span>${q.c?`<span class="sm ${q.bk?'bk':''}">${q.c}</span>`:''}<span class="l">${esc(!p.o?'išėjo':!p.i&&!p.t?'laukia':q.l)}</span>${q.m?`<span class="l">${q.m}</span>`:''}</${q.pick?'button':'div'}>`}).join('');
  const n=(r.act||'').match(/<button/g)?.length||0;
  put(bar+lost+`<div class="seats">${seats}</div><div class="felt">${r.mid}</div><div class="me"><p class="say ${my?'my':''}" role="status">${r.say||'&nbsp;'}</p>${r.hand||''}<div class="mybar ${my?'on':''}">${av(P,me,V.dealer==me&&V.game!='blackjack'&&V.game!='durnius'?'D':'')}<div><b>${esc(P.n)}</b><br><span class="m">${M(P.m)}</span>${P.b?` <span class="dim">papildyta ${P.b}×</span>`:''}</div><strong>${r.val||''}</strong></div>${r.act?`<div class="act ${n==1?'a1':''}">${r.act}</div>`:''}</div>`);
  const key=my?V.no+V.phase+V.tk:'';if(my&&key!=lastTk)beep(1);lastTk=key;document.title=my?'Tavo ėjimas!':'Kortų stalas';
@@ -223,7 +245,7 @@ $('mk').onclick=()=>{const money=Math.floor(+$('mon').value),stake=Math.floor(+$
  if(edit&&S.seats.length>max)return err(`Prie stalo jau ${S.seats.length}. Padidink vietų skaičių arba pašalink žaidėją.`);err('');
  const set={max,money,stake,cur:$('cur').value.trim().slice(0,6)||'Lt',lim:+$('lim').value,bonus:$('bon').checked,joker:$('jk').checked,move:$('mv').checked};
  if(edit){if(!S.no)for(const p of S.seats)p.money=money;S.game=pickG;S.set=set;toLobby();editMode(false);commit();return}
- S={code:id(12),host:pid,game:pickG,v:0,tk:0,phase:'lobby',no:0,set,seats:[newSeat(pid,myName(),money)],dealer:0,bank:0,wins:[],log:[],kick:[]};online={};commit();show();hostNet()};
+ S={code:id(12),ep:0,owner:pid,host:pid,game:pickG,v:0,tk:0,phase:'lobby',no:0,set,seats:[newSeat(pid,myName(),money)],dealer:0,bank:0,wins:[],log:[],kick:[]};online={};commit();show();hostNet()};
 function toLobby(){S.phase='lobby';S.tk++;S.wins=[];S.log=[];for(const p of S.seats){p.in=p.active=false;p.hand=null;p.last=''}}
 function editMode(x){edit=x;$('namebox').hidden=x;$('mkx').hidden=!x;$('mk').textContent=x?'Išsaugoti':'Sukurti stalą';if(x){const s=S.set;$('mon').value=s.money;$('stk').value=s.stake;$('cur').value=s.cur;$('lim').value=s.lim||0;$('bon').checked=!!s.bonus;$('jk').checked=!!s.joker;$('mv').checked=!!s.move}
  show();if(x){setG(S.game,Math.max(s_max(),S.seats.length));scrollTo(0,0)}}
@@ -237,7 +259,7 @@ dlg.addEventListener('click',e=>{if(e.target===dlg){dlg.close();return}const b=e
 $('game').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!b.disabled)go(b)});
 function share(){const u=link(),done=()=>{const c=$('cp');if(c)c.textContent='Nuoroda nukopijuota. Įklijuok ją draugams.';else sheet(`<h2>Nuoroda nukopijuota</h2><p>Įklijuok ją draugams.</p><input readonly value="${esc(u)}">${btn('_close','Gerai','','go')}`)};
  if(!room)return;if(navigator.share)navigator.share({title:'Kortų stalas',text:'Prisėsk prie stalo!',url:u}).catch(()=>{});else navigator.clipboard?.writeText(u).then(done,()=>$('lnk')?.select())}
-const menu=()=>sheet(`<h2>Meniu</h2>${btn('_rules','Taisyklės')}${S?btn('_share','Pakviesti draugus'):''}${btn('_snd',snd?'Garsas įjungtas':'Garsas išjungtas','spausk, kad pakeistum')}${S&&V.phase!='lobby'?btn('_edit','Keisti žaidimą',V.phase=='end'?'pinigai lieka':'po šios partijos',' ',V.phase=='end'?'':'disabled'):''}${btn('_quit',S?'Uždaryti stalą':'Išeiti nuo stalo')}${btn('_close','Grįžti prie stalo','','go')}`);
+const menu=()=>sheet(`<h2>Meniu</h2>${btn('_rules','Taisyklės')}${S?btn('_share','Pakviesti draugus'):''}${btn('_snd',snd?'Garsas įjungtas':'Garsas išjungtas','spausk, kad pakeistum')}${S&&V.phase!='lobby'?btn('_edit','Keisti žaidimą',V.phase=='end'?'pinigai lieka':'po šios partijos',' ',V.phase=='end'?'':'disabled'):''}${btn('_quit','Išeiti nuo stalo')}${btn('_close','Grįžti prie stalo','','go')}`);
 function go(b){const d=b.dataset;
  if(d.to!=null){tell({t:'flip',to:+d.to});return}
  if(d.kick){S.kick.push(d.kick);S.seats=S.seats.filter(p=>p.pid!=d.kick);commit();return}
@@ -248,8 +270,8 @@ function go(b){const d=b.dataset;
  switch(d.a){case'_menu':menu();break;case'_close':dlg.close();break;
   case'_rules':sheet(`<h2>${G[V.game].name}</h2><ul>${RULES[V.game].map(x=>`<li>${x}</li>`).join('')}</ul>${btn('_close','Supratau','','go')}`);break;
   case'_snd':snd=!snd;box(LS,'try.snd',snd);menu();beep(1);break;
-  case'_quit':sheet(`<h2>${S?'Uždaryti stalą?':'Išeiti nuo stalo?'}</h2><p>${S?'Žaidimas visiems baigsis ir pinigai dings.':'Grįžti galėsi tuo pačiu vardu.'}</p>${btn('_leave',S?'Uždaryti stalą':'Išeiti')}${btn('_close','Likti','','go')}`);break;
-  case'_leave':if(dlg.open)dlg.close();leave();break;case'_share':share();break;case'_edit':if(dlg.open)dlg.close();editMode(true);break;
+  case'_quit':{const o=S&&S.seats.some(p=>online[p.pid]);sheet(`<h2>Išeiti nuo stalo?</h2><p>${o||!S?'Kiti žais toliau. Grįžti galėsi tuo pačiu vardu per nuorodą.':'Prie stalo daugiau nieko nėra, todėl jis bus uždarytas.'}</p>${btn('_leave','Išeiti')}${o&&S.owner==pid?btn('_close_all','Uždaryti stalą visiems','pinigai dings'):''}${btn('_close','Likti','','go')}`);break}
+  case'_leave':case'_close_all':if(dlg.open)dlg.close();leave(d.a=='_close_all');break;case'_share':share();break;case'_edit':if(dlg.open)dlg.close();editMode(true);break;
   case'_flip':ui.flip=true;draw();scrollTo(0,0);break;case'_x':ui={};draw();break;
   case'_rz':ui.raise=0;draw();break;case'_raise':tell({t:'raise',x:ui.raise});break;
   case'_clr':ui.bet=0;ui.fresh=1;draw();break;case'_bet':box(SS,'try.bet',ui.bet);tell({t:'bet',x:ui.bet});break;
@@ -260,10 +282,10 @@ function go(b){const d=b.dataset;
   default:tell({t:d.a})}}
 
 /* ---------- paleidimas ---------- */
-const resume=o=>{S=o;S.game??='trynka';S.tk??=0;S.wins??=[];if(S.game=='trynka'&&S.win>=0&&S.phase=='end')S.wins=[S.win];show();commit();hostNet()};
+const resume=o=>{S=o;S.game??='trynka';S.tk??=0;S.ep??=0;S.owner??=S.host;S.wins??=[];if(S.game=='trynka'&&S.win>=0&&S.phase=='end')S.wins=[S.win];show();commit();hostNet()};
 const inv=location.hash.slice(1).match(/^([a-z0-9]{12})\.(\d)$/);
 async function hostNet(){const me=S;room?.end();room=null;netErr=self.isSecureContext?'':'Puslapį reikia atidaryti per https://';if(netErr){draw();return}
- await ready;try{const r=await connect(me.code,me.hub??null);if(S!==me){r.end();return}room=r;S.hub=r.hub;r.on(onP);commit()}
+ await ready;try{const r=await connect(me.code,me.hub??null);if(S!==me){r.end();return}room=r;S.hub=r.hub;history.replaceState(null,'','#'+S.code+'.'+S.hub);r.on(onP);commit()}
  catch{if(S===me){netErr='Nepavyko prisijungti prie interneto. Bandoma iš naujo…';draw();setTimeout(()=>S===me&&!room&&hostNet(),4000)}}}
 async function guestNet(){$('inv').hidden=false;$('cfg').hidden=true;tables([]);await ready;
  try{room=await connect(inv[1],+inv[2]);room.on(onP);if(box(SS,'try.join')==inv[1])join(inv[1])}
